@@ -1,0 +1,73 @@
+yaml
+
+
+name: Build APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Unpack project if the repository stores a zip
+        run: |
+          if [ ! -f settings.gradle.kts ]; then
+            echo "No project at repository root, looking for a zip..."
+            archive=$(find . -maxdepth 1 -name '*.zip' | head -n 1)
+            if [ -z "$archive" ]; then
+              echo "Neither project files nor a zip were found." >&2
+              exit 1
+            fi
+            unzip -q "$archive" -d _unpacked
+            src_dir=_unpacked
+            if [ ! -f _unpacked/settings.gradle.kts ]; then
+              inner=$(find _unpacked -maxdepth 2 -name settings.gradle.kts | head -n 1)
+              if [ -z "$inner" ]; then
+                echo "The zip does not contain settings.gradle.kts." >&2
+                exit 1
+              fi
+              src_dir=$(dirname "$inner")
+            fi
+            find _unpacked -maxdepth 3 -type d -name '.github' -exec rm -rf {} + 2>/dev/null || true
+            shopt -s dotglob
+            mv "$src_dir"/* .
+            rm -rf _unpacked "$archive"
+          fi
+          ls -la
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Make sure Android SDK 35 is installed
+        run: |
+          SDKMANAGER=$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: practice-helper-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
